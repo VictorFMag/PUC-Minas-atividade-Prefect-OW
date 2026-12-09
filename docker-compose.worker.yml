@@ -1,0 +1,24 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# WORKERS — executam os flows (código dentro da imagem).
+#
+#   docker compose -f docker-compose.worker.yml build
+#   docker compose -f docker-compose.worker.yml run --rm prefect-worker python deploy.py
+#   docker compose -f docker-compose.worker.yml up -d --scale prefect-worker=3
+#
+# Workers em outra máquina: troque host.docker.internal pelo IP do scheduler.
+# ══════════════════════════════════════════════════════════════════════════════
+name: calango-workers
+
+services:
+  prefect-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    environment:
+      PREFECT_API_URL: http://host.docker.internal:4200/api
+      # Banco de auditoria: mesmo Postgres do scheduler, banco calango_agro.
+      CALANGO_DB_URL: postgresql://calango:calango-local@host.docker.internal:5433/calango_agro
+    restart: unless-stopped
+    # Sem container_name: necessário para o --scale criar réplicas.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

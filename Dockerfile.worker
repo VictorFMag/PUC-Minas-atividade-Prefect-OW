@@ -1,0 +1,15 @@
+# Imagem dos workers: Prefect 3.7.6 + bibliotecas + CÓDIGO DOS FLOWS embutido.
+# Mudou um flow? build → up → deploy.py.
+FROM prefecthq/prefect:3.7.6-python3.12
+
+WORKDIR /opt/prefect
+
+# Dependências antes do código, para aproveitar o cache de camadas.
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY carteira.csv .
+COPY flows/ ./flows/
+COPY deploy.py .
+
+CMD ["prefect", "worker", "start", "--pool", "calango-agro"]
