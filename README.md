@@ -164,57 +164,18 @@ Cada município é consultado uma única vez, ainda que possua várias apólices
 
 ## 5. Decisões adotadas para a situação-problema
 
-Esta seção relaciona cada problema descrito na situação-problema à decisão de projeto adotada e aos fundamentos que a justificam. As decisões se apoiam em princípios recorrentes na literatura de sistemas distribuídos e de engenharia de dados: paralelismo de tarefas independentes, tolerância a falhas, desacoplamento entre componentes, validação cruzada de fontes, rastreabilidade dos dados e segregação de credenciais.
+As decisões a seguir se apoiam em princípios recorrentes na literatura de sistemas distribuídos e de engenharia de dados: paralelismo de tarefas independentes, tolerância a falhas, desacoplamento entre componentes, validação cruzada de fontes, rastreabilidade dos dados e segregação de credenciais.
 
-### 5.1. Tempo de execução insuficiente
+| Problema | Decisão adotada | Justificativa |
+|---|---|---|
+| Tempo de execução insuficiente: as consultas eram sequenciais, o que inviabiliza a meta de 400 municípios. | A captura foi decomposta em uma tarefa por município e por fonte, executadas de forma concorrente pelo mecanismo de mapeamento do Prefect. Os municípios são deduplicados antes da coleta, e a capacidade pode ser ampliada pelo aumento do número de workers. | As consultas são independentes entre si e limitadas pela latência de rede, e não pelo processamento local. Nesse tipo de carga, a execução concorrente faz com que o tempo total deixe de corresponder à soma das latências e passe a se aproximar da consulta mais lenta. A deduplicação elimina trabalho redundante, e a escalabilidade horizontal permite acompanhar o crescimento da carteira sem alteração no código. |
+| Interrupção de toda a execução por um erro: a falha em um município impedia a produção da lista do dia. | As tarefas de captura realizam novas tentativas automáticas com intervalos crescentes, e o resultado de cada município é avaliado de forma isolada. Se mais de 20% dos municípios falharem, a coleta é encerrada como malsucedida. | A decisão aplica o princípio da tolerância a falhas, que distingue falhas transitórias de falhas sistêmicas. As transitórias tendem a ser resolvidas por novas tentativas, e o isolamento impede que um erro local se propague. Uma taxa elevada de falhas indica um problema estrutural, como a indisponibilidade da API ou uma credencial inválida, situação em que interromper o processamento é mais seguro do que produzir decisões financeiras a partir de dados parciais. |
+| Perda de dados: a coleta dependia do computador de um analista e deixou de ocorrer enquanto ele esteve desligado. | O agendamento passou a ser mantido pelo servidor de orquestração, e a execução foi transferida para workers em containers, com reinício automático. O estado das execuções é persistido em banco de dados. | A decisão elimina um ponto único de falha associado a um equipamento pessoal e separa a responsabilidade de orquestrar da de executar. Com o agendamento e o histórico centralizados, a indisponibilidade temporária de um worker não causa perda silenciosa: a execução permanece pendente até haver capacidade disponível, e uma data pode ser reprocessada quando necessário. |
+| Pagamento indevido: uma estação com defeito registrou 0 mm de chuva, e a indenização foi paga sem conferência. | Os dados passaram a ser obtidos de duas fontes independentes e confrontados entre si. Divergências de temperatura superiores a 3 °C ou séries de chuva inválidas classificam o município como suspeito, e suas apólices são encaminhadas para conferência manual, sem indenização nem alerta. | A decisão aplica a validação cruzada de fontes, prática de qualidade de dados baseada na redundância: um sensor defeituoso tende a produzir medições incoerentes com as de uma fonte independente. Diante da incerteza, adotou-se uma postura conservadora, pois o adiamento do pagamento para verificação humana tem custo menor do que um pagamento indevido, de difícil reversão no seguro paramétrico. |
+| Ausência de comprovação: a empresa não conseguiu demonstrar quais dados utilizou em uma indenização contestada. | O resultado de cada dia é armazenado em um banco de auditoria, identificado pela data de referência, com os valores utilizados, a resposta original de cada API e a decisão de cada apólice, acompanhada da regra que a fundamentou. | A decisão atende aos requisitos de rastreabilidade e proveniência dos dados, que permitem reconstituir a origem de uma informação e o caminho até a decisão final. Em um produto no qual a indenização é determinada exclusivamente por um índice, essa trilha de auditoria é a principal evidência em caso de contestação. O banco, acessível a todos os workers, também viabiliza a execução da coleta e da indenização em ambientes distintos. |
+| Exposição da chave da API: a credencial estava escrita no código, que circulava por e-mail. | A chave foi transferida para o repositório de segredos do orquestrador (Secret Block) e passou a ser carregada somente no momento da execução. As mensagens de erro foram tratadas para não reproduzir o endereço da requisição, que incluiria a chave. | A decisão aplica o princípio da segregação entre código e credenciais. Mantida fora do código, a credencial não se propaga com ele e pode ser substituída sem alterações no sistema. O tratamento das mensagens de erro reconhece que os registros de execução também são um canal de vazamento, de modo que a proteção deve abranger todo o ciclo de uso do segredo. Esse comportamento foi verificado em uma execução real com a chave ainda não ativada. |
 
-Problema: as consultas eram realizadas de forma sequencial, um município por vez, o que inviabiliza a meta de 400 municípios na próxima safra.
-
-Decisão: a captura foi decomposta em uma tarefa por município e por fonte de dados, executadas de forma concorrente por meio do mecanismo de mapeamento do Prefect (`.map()`). Antes da coleta, os municípios são deduplicados, de modo que as 40 apólices da carteira resultam em 20 consultas por fonte. A capacidade de execução pode ser ampliada horizontalmente pelo aumento do número de workers.
-
-Justificativa: as consultas às APIs são independentes entre si e limitadas pela latência de rede, e não pelo processamento local. Nesse tipo de carga, a execução concorrente reduz o tempo total, que deixa de corresponder à soma das latências e passa a se aproximar da latência da consulta mais lenta. A deduplicação elimina trabalho redundante, e a escalabilidade horizontal permite acompanhar o crescimento da carteira sem alteração no código. Como limitação, o plano gratuito do OpenWeatherMap restringe o número de chamadas por minuto, o que, em escala maior, exigiria um controle de concorrência.
-
-### 5.2. Interrupção de toda a execução por um erro
-
-Problema: a falha da API em um único município interrompia o script inteiro, e nenhuma lista era produzida no dia.
-
-Decisão: as tarefas de captura realizam novas tentativas automáticas com intervalos crescentes. O resultado de cada município é avaliado de forma isolada, de modo que uma falha é registrada sem interromper os demais. Foi definido, ainda, um limite de tolerância: se mais de 20% dos municípios falharem, a coleta é encerrada como malsucedida.
-
-Justificativa: a decisão aplica o princípio da tolerância a falhas, que distingue falhas transitórias de falhas sistêmicas. Falhas transitórias, como instabilidades momentâneas de rede, tendem a ser resolvidas por novas tentativas, e o isolamento impede que um erro local se propague para todo o processo. Uma taxa elevada de falhas, por outro lado, indica um problema estrutural, como a indisponibilidade da API ou uma credencial inválida. Nesse cenário, interromper o processamento é mais seguro do que produzir decisões financeiras a partir de dados parciais.
-
-### 5.3. Perda de dados por indisponibilidade do computador do analista
-
-Problema: a coleta dependia do computador de um analista e deixou de ocorrer durante uma semana em que o equipamento esteve desligado.
-
-Decisão: o agendamento passou a ser mantido pelo servidor de orquestração, diariamente às 06:00 no fuso de São Paulo, e a execução foi transferida para workers em containers, com reinício automático. O estado das execuções é persistido em banco de dados.
-
-Justificativa: a decisão elimina um ponto único de falha associado a um equipamento pessoal e separa a responsabilidade de orquestrar da responsabilidade de executar. Como o agendamento e o histórico ficam centralizados, a indisponibilidade temporária de um worker não causa perda silenciosa: a execução permanece pendente e é retomada quando há capacidade disponível, e uma data específica pode ser reprocessada quando necessário.
-
-### 5.4. Pagamento indevido causado por estação com defeito
-
-Problema: uma estação meteorológica com defeito registrou 0 mm de chuva, e a indenização foi paga sem conferência.
-
-Decisão: os dados climáticos passaram a ser obtidos de duas fontes independentes, Open-Meteo e OpenWeatherMap, e confrontados entre si. Divergências de temperatura superiores a 3 °C, séries de chuva incompletas ou valores inválidos classificam o município como suspeito. As apólices de municípios suspeitos ou com falha são encaminhadas para conferência manual e não geram indenização nem alerta.
-
-Justificativa: a decisão aplica a validação cruzada de fontes, prática de qualidade de dados baseada na redundância. Um sensor defeituoso tende a produzir medições incoerentes com as de uma fonte independente, e a divergência funciona como indicador de anomalia. Diante da incerteza, adotou-se uma postura conservadora: o adiamento do pagamento para verificação humana tem custo menor do que o pagamento indevido, que, no seguro paramétrico, dificilmente é revertido.
-
-### 5.5. Ausência de comprovação dos dados utilizados
-
-Problema: um produtor contestou uma indenização negada, e a empresa não conseguiu demonstrar quais dados havia utilizado naquele dia.
-
-Decisão: o resultado de cada dia é armazenado em um banco de auditoria, identificado pela data de referência. São registrados os valores utilizados, a resposta original de cada API, o resumo de cada execução e a decisão tomada para cada apólice, com a regra que a fundamentou e o identificador da execução.
-
-Justificativa: a decisão atende aos requisitos de rastreabilidade e proveniência dos dados, que permitem reconstituir a origem de uma informação e o caminho até a decisão final. Em um produto no qual a indenização é determinada exclusivamente por um índice, essa trilha de auditoria é a principal evidência da empresa em caso de contestação. O armazenamento em um banco acessível a todos os workers também viabiliza a execução da coleta e da indenização em ambientes distintos, o que não seria possível com as Variables do Prefect, limitadas a 5.000 caracteres.
-
-### 5.6. Exposição da chave da API
-
-Problema: a chave da API estava escrita no código, que circulava por e-mail entre a equipe.
-
-Decisão: a chave foi transferida para um repositório de segredos do orquestrador (Secret Block) e passou a ser carregada somente no momento da execução. Nenhum arquivo do projeto contém a credencial, e as mensagens de erro foram tratadas para não reproduzir o endereço da requisição, que incluiria a chave.
-
-Justificativa: a decisão aplica o princípio da segregação entre código e credenciais, recomendado pelas boas práticas de segurança da informação. Mantida fora do código, a credencial não se propaga com ele e pode ser substituída sem alterações no sistema. O tratamento das mensagens de erro reconhece que os registros de execução também são um canal de vazamento, de modo que a proteção do segredo deve abranger todo o seu ciclo de uso, e não apenas o armazenamento. Esse comportamento foi verificado em uma execução real com a chave ainda não ativada, na qual nenhum registro expôs a credencial.
-
-### 5.7. Outras decisões de projeto
+### 5.1. Outras decisões de projeto
 
 - Os pipelines não se chamam diretamente. A ligação entre eles é feita apenas pela Automation, que reage ao evento `prefect.flow-run.Completed` do flow `coleta-climatica`. O único dado transmitido é a data de referência, gravada na Variable `calango_ultima_coleta` somente quando a coleta termina com sucesso. Os dados volumosos permanecem no Postgres.
 - Antes de calcular as decisões, a indenização verifica na tabela `coleta_execucao` se a coleta da data de referência terminou com sucesso.
