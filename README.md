@@ -18,14 +18,13 @@ A solução segue a arquitetura distribuída vista no laboratório, que separa a
 O mesmo Postgres tem dois bancos: `prefect`, usado internamente pelo Prefect, e `calango_agro`, onde fica o resultado de cada dia para auditoria. Como os workers acessam esse banco pela rede, a coleta e a indenização podem rodar em containers diferentes.
 
 ```mermaid
-flowchart LR
-    subgraph Scheduler
-        S[Prefect server]
-        DB[(Postgres)]
-    end
-    W[Workers] -- consultam o work pool --> S
-    W -- gravam e leem o resultado do dia --> DB
-    S --- DB
+flowchart TB
+    W[Workers]
+    S[Prefect server]
+    DB[(Postgres)]
+    W -->|busca runs| S
+    W -->|grava resultados| DB
+    S --> DB
 ```
 
 O fluxo diário funciona da seguinte forma. Às 06:00, a coleta lê a carteira, obtém a lista de municípios sem repetição e consulta as duas fontes em paralelo. Cada município é classificado como ok, suspeito ou com falha, e o resultado é gravado no banco. Se a taxa de falhas passar de 20%, a coleta termina com erro e nada mais acontece. Caso contrário, ela grava a data de referência na Variable `calango_ultima_coleta` e termina com sucesso. Esse término é o evento que aciona a Automation, que por sua vez inicia a indenização. A indenização lê a data na Variable, busca no banco a coleta daquele dia e decide cada apólice.
