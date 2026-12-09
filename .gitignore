@@ -4,8 +4,3 @@ __pycache__/
 prefect_home/
 *.key
 .env.local
-
-# prints soltos; a entrega usa o evidencias.pdf
-evidencias/
-evidencias-latex.zip
-evidencias-latex/
