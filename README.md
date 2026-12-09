@@ -47,7 +47,7 @@ Os principais arquivos do repositório são:
 - `Dockerfile.worker` e `docker-compose.worker.yml`: imagem e serviço dos workers.
 - `scheduler/`: configuração do Prefect server e do Postgres.
 - `carteira.csv`: carteira de apólices fornecida no enunciado.
-- `evidencias.pdf`: relatório de evidências, com o fonte LaTeX em `evidencias-latex/`.
+- `evidencias.pdf`: relatório de evidências de execução.
 
 ## 3. Execução
 
@@ -169,4 +169,4 @@ As decisões a seguir se apoiam em princípios recorrentes na literatura de sist
 
 ## 6. Evidências
 
-O arquivo `evidencias.pdf`, elaborado no padrão ABNT, reúne as evidências de execução solicitadas: serviços e workers em execução, Secret Block com o valor mascarado, agendamento com fuso horário, coleta com as capturas em paralelo e os municípios suspeitos, Automation e indenização disparada por ela, coleta com falha sem disparo da indenização e resultado gravado para auditoria. O código-fonte do relatório está na pasta `evidencias-latex/`.
+O arquivo `evidencias.pdf`, elaborado no padrão ABNT, reúne as evidências de execução solicitadas: serviços e workers em execução, Secret Block com o valor mascarado, agendamento com fuso horário, coleta com as capturas em paralelo e os municípios suspeitos, Automation e indenização disparada por ela, coleta com falha sem disparo da indenização e resultado gravado para auditoria.
