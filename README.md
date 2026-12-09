@@ -13,56 +13,42 @@ Este projeto substitui o script de coleta climática executado no computador de 
 
 ## 2. Arquitetura
 
-```
-             ┌───────────────── scheduler/ (docker-compose.scheduler.yml) ─────────────────┐
-             │  calango-postgres (5433)             calango-prefect-server (4200)          │
-             │   ├─ banco "prefect"      ◄──────────  API + UI + scheduler + Automations    │
-             │   └─ banco "calango_agro" (auditoria)   Secret Block "owm-api-key"           │
-             │                                         Variable "calango_ultima_coleta"     │
-             └───────────▲─────────────────────────────────────▲──────────────────────────┘
-                         │ grava e lê o resultado do dia        │ consulta o work pool "calango-agro"
-             ┌───────────┴─────────────────────────────────────┴──────────────────────────┐
-             │  docker-compose.worker.yml  →  prefect-worker × N (imagem com flows/)        │
-             └─────────────────────────────────────────────────────────────────────────────┘
+A solução segue a arquitetura distribuída vista no laboratório, que separa a orquestração da execução. O scheduler é formado pelo Prefect server e por um Postgres. Ele guarda os deployments, os agendamentos, o Secret Block, as Variables e o estado das execuções, mas não executa o código dos flows. A execução fica com os workers, containers que consultam o work pool `calango-agro` e rodam as runs. O código dos flows é copiado para a imagem dos workers.
 
-06:00  coleta-climatica
-   leitura do carteira.csv → 20 municípios únicos
-   ├─ captura-open-meteo.map(municípios)      ┐ em paralelo, com 3 novas tentativas (5 s, 15 s, 30 s)
-   └─ captura-openweathermap.map(municípios)  ┘
-   avaliação: ok | suspeito (diferença > 3 °C ou série de chuva inválida) | falha
-   gravação no Postgres (coleta_municipio e coleta_execucao) e artifact na interface
-   falhas > 20%?  sim → exceção → run Failed → nenhuma ação é disparada
-                  não → Variable calango_ultima_coleta = "AAAA-MM-DD" → run Completed
-                                   │
-                    Automation "Calango - dispara indenização"
-                    (evento prefect.flow-run.Completed do flow coleta-climatica)
-                                   ▼
-        indenizacao: lê a data na Variable → lê a coleta do dia no Postgres
-        decide cada apólice → grava decisao_apolice, artifact e log
+O mesmo Postgres tem dois bancos: `prefect`, usado internamente pelo Prefect, e `calango_agro`, onde fica o resultado de cada dia para auditoria. Como os workers acessam esse banco pela rede, a coleta e a indenização podem rodar em containers diferentes.
+
+```mermaid
+flowchart LR
+    subgraph Scheduler
+        S[Prefect server]
+        DB[(Postgres)]
+    end
+    W[Workers] -- consultam o work pool --> S
+    W -- gravam e leem o resultado do dia --> DB
+    S --- DB
 ```
 
-A arquitetura separa a orquestração da execução. O scheduler, composto pelo Prefect server e pelo Postgres, armazena os deployments, os agendamentos, os Blocks, as Variables e o estado das execuções, sem executar o código dos flows. Os workers consultam o work pool `calango-agro` e executam as runs. O código dos flows é copiado para a imagem dos workers.
+O fluxo diário funciona da seguinte forma. Às 06:00, a coleta lê a carteira, obtém a lista de municípios sem repetição e consulta as duas fontes em paralelo. Cada município é classificado como ok, suspeito ou com falha, e o resultado é gravado no banco. Se a taxa de falhas passar de 20%, a coleta termina com erro e nada mais acontece. Caso contrário, ela grava a data de referência na Variable `calango_ultima_coleta` e termina com sucesso. Esse término é o evento que aciona a Automation, que por sua vez inicia a indenização. A indenização lê a data na Variable, busca no banco a coleta daquele dia e decide cada apólice.
 
-Estrutura do repositório:
+```mermaid
+flowchart TD
+    A[Coleta às 06:00] --> B[Consulta Open-Meteo e OpenWeatherMap em paralelo]
+    B --> C[Classifica os municípios e grava no banco]
+    C --> D{Mais de 20% de falhas?}
+    D -- sim --> E[Coleta termina com erro]
+    D -- não --> F[Coleta termina com sucesso]
+    F --> G[Automation]
+    G --> H[Indenização decide cada apólice]
+```
 
-```
-prefect-calango-agro/
-├── carteira.csv                      # 40 apólices em 20 municípios
-├── flows/
-│   ├── comum.py                      # leitura da carteira, data de referência e acesso ao banco de auditoria
-│   ├── coleta.py                     # flow coleta-climatica
-│   └── indenizacao.py                # flow indenizacao
-├── deploy.py                         # registro dos dois deployments e da Automation
-├── Dockerfile.worker                 # imagem dos workers: Prefect 3.7.6, bibliotecas e flows
-├── docker-compose.worker.yml         # workers, escaláveis com --scale
-├── requirements.txt
-├── scheduler/
-│   ├── docker-compose.scheduler.yml  # Postgres, Prefect server e criação do work pool
-│   ├── .env                          # credenciais do Postgres local (não contém a API key)
-│   └── initdb/01-calango-agro.sql    # criação do banco de auditoria calango_agro
-├── evidencias.pdf                    # relatório de evidências no padrão ABNT
-└── evidencias-latex/                 # fonte LaTeX (abnTeX2) do relatório
-```
+Os principais arquivos do repositório são:
+
+- `flows/coleta.py` e `flows/indenizacao.py`: os dois pipelines; `flows/comum.py` reúne o código usado pelos dois.
+- `deploy.py`: registra os deployments e cria a Automation.
+- `Dockerfile.worker` e `docker-compose.worker.yml`: imagem e serviço dos workers.
+- `scheduler/`: configuração do Prefect server e do Postgres.
+- `carteira.csv`: carteira de apólices fornecida no enunciado.
+- `evidencias.pdf`: relatório de evidências, com o fonte LaTeX em `evidencias-latex/`.
 
 ## 3. Execução
 
