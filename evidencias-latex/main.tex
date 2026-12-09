@@ -1,0 +1,317 @@
+% =============================================================================
+% Evidências de execução — Atividade 03 (Prefect) — padrão ABNT (abnTeX2)
+% Compilar no Overleaf com pdfLaTeX (Menu › Compiler › pdfLaTeX).
+% =============================================================================
+\documentclass[12pt, oneside, a4paper, english, brazil]{abntex2}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{indentfirst}
+\usepackage{microtype}
+\usepackage{xcolor}
+
+% ---------------- Dados do trabalho (confira o nome do autor) ----------------
+\titulo{Calango Agro: monitoramento climático para seguro paramétrico com Prefect}
+\autor{Victor Fernandes Magalhães}
+\local{Belo Horizonte}
+\data{2026}
+\orientador[Professor:]{Reinaldo Carlos Mendes}
+\instituicao{%
+  PONTIFÍCIA UNIVERSIDADE CATÓLICA DE MINAS GERAIS
+  \par
+  Instituto de Educação Continuada -- IEC
+  \par
+  Pós-graduação em Engenharia de Inteligência Artificial e MLOps}
+\tipotrabalho{Relatório técnico}
+\preambulo{Evidências de execução da Atividade 03 -- Prefect, apresentadas à
+disciplina Orquestração de Workflows do curso de Pós-graduação em Engenharia de
+Inteligência Artificial e MLOps da PUC Minas.}
+
+\makeatletter
+\hypersetup{
+  pdftitle={\@title}, pdfauthor={\@author},
+  pdfsubject={Atividade 03 - Prefect}, colorlinks=true,
+  linkcolor=black, citecolor=black, urlcolor=blue
+}
+\makeatother
+
+% ---------------- Capa com a logo da instituição ----------------------------
+% Suba a logo no Overleaf como figuras/logo-pucminas.png (ou .jpg/.pdf).
+% Se o arquivo não existir, a capa sai sem logo e o documento compila igual.
+\renewcommand{\imprimircapa}{%
+  \begin{capa}%
+    \center
+    \IfFileExists{figuras/logo-pucminas.png}{\includegraphics[height=2.5cm]{figuras/logo-pucminas.png}\par\vspace*{0.5cm}}{%
+    \IfFileExists{figuras/logo-pucminas.jpg}{\includegraphics[height=2.5cm]{figuras/logo-pucminas.jpg}\par\vspace*{0.5cm}}{%
+    \IfFileExists{figuras/logo-pucminas.pdf}{\includegraphics[height=2.5cm]{figuras/logo-pucminas.pdf}\par\vspace*{0.5cm}}{}}}%
+    {\ABNTEXchapterfont\large\imprimirinstituicao\par}
+    \vspace*{2cm}
+
+    {\ABNTEXchapterfont\large\imprimirautor}
+
+    \vfill
+    \begin{center}
+      \ABNTEXchapterfont\bfseries\LARGE\imprimirtitulo
+    \end{center}
+    \vfill
+
+    \large\imprimirlocal
+
+    \large\imprimirdata
+
+    \vspace*{1cm}
+  \end{capa}}
+
+\setlength{\parindent}{1.25cm}
+\setlength{\parskip}{0.2cm}
+
+% Figura no padrão ABNT: título acima, fonte abaixo.
+% Uso: \evidencia{arquivo}{Título}{rótulo}
+\newcommand{\evidencia}[3]{%
+  \begin{figure}[H]
+    \centering
+    \caption{#2}\label{fig:#3}
+    \fbox{\includegraphics[width=0.95\textwidth,height=0.62\textheight,keepaspectratio]{figuras/#1}}
+    \fonte{Elaborado pelo autor (2026).}
+  \end{figure}}
+
+\begin{document}
+\selectlanguage{brazil}
+\frenchspacing
+
+% ============================ ELEMENTOS PRÉ-TEXTUAIS =========================
+\pretextual
+\imprimircapa
+\imprimirfolhaderosto
+
+\pdfbookmark[0]{\listfigurename}{lof}
+\listoffigures*
+\cleardoublepage
+
+\pdfbookmark[0]{\contentsname}{toc}
+\tableofcontents*
+\cleardoublepage
+
+% ============================ ELEMENTOS TEXTUAIS =============================
+\textual
+
+\chapter{Introdução}
+
+Este relatório reúne as evidências de execução do pipeline de monitoramento
+climático da Calango Agro, um seguro paramétrico para pequenos produtores
+rurais de Minas Gerais. No seguro paramétrico não há vistoria: a indenização é
+paga automaticamente quando a chuva acumulada no município da lavoura fica
+abaixo do limite contratado na apólice.
+
+A solução substitui o script que rodava no notebook de um analista por dois
+pipelines orquestrados no Prefect~3.7.6, executados em Docker:
+
+\begin{itemize}
+  \item \textbf{coleta-climatica}: agendado para todo dia às 06:00
+    (America/Sao\_Paulo), consulta para cada município da carteira duas fontes
+    independentes, Open-Meteo e OpenWeatherMap, compara as temperaturas e grava
+    o resultado do dia;
+  \item \textbf{indenizacao}: sem agendamento próprio, é disparado por uma
+    Automation quando a coleta termina com sucesso, e decide cada apólice entre
+    indenizar, alerta, conferência manual ou sem ação.
+\end{itemize}
+
+O código-fonte, os arquivos Docker, o script de \emph{deploy} e o README com a
+arquitetura e as decisões de projeto estão no repositório
+\url{https://github.com/VictorFMag/PUC-Minas-atividade-Prefect-OW}.
+
+As execuções registradas neste relatório ocorreram em 9 de dezembro de 2026,
+com a carteira fornecida de 40 apólices em 20 municípios. As seções a seguir
+seguem a ordem das evidências solicitadas no enunciado.
+
+\chapter{Ambiente de execução}
+
+O ambiente segue a arquitetura distribuída do laboratório: um
+\emph{scheduler} com o Prefect server e o Postgres, e três \emph{workers} em
+containers escutando o \emph{work pool} \texttt{calango-agro}. O código dos
+flows está dentro da imagem dos workers.
+
+A \autoref{fig:servicos} mostra os cinco containers em execução: o Postgres,
+que guarda os metadados do Prefect e o banco de auditoria
+\texttt{calango\_agro}; o Prefect server, na porta 4200; e os três workers.
+
+\evidencia{sucesso-00-servicos-docker.png}{Serviços em execução no Docker}{servicos}
+
+A \autoref{fig:workers} mostra o \emph{work pool} \texttt{calango-agro} com
+status \emph{Ready} e os três workers \emph{Online}. Os três workers
+\emph{Offline} na lista são containers de uma execução anterior, desligados
+antes de o ambiente ser iniciado novamente.
+
+\evidencia{sucesso-01-workpool-workers.png}{Work pool calango-agro com os workers Online}{workers}
+
+\chapter{Credenciais}
+
+A API key do OpenWeatherMap fica no Secret Block \texttt{owm-api-key}
+(\autoref{fig:secretlista}) e é carregada pela task de captura apenas em tempo
+de execução. Ela não aparece no código, no repositório, na imagem Docker nem
+nos logs.
+
+\evidencia{secret-block-lista.png}{Secret Block owm-api-key}{secretlista}
+
+Na \autoref{fig:secretmascarado}, o valor aparece mascarado na interface. O
+trecho \texttt{sk-1234567890} exibido no exemplo de código é o texto padrão da
+interface do Prefect, não a chave real.
+
+\evidencia{secret-block-mascarado.png}{Valor do Secret Block mascarado}{secretmascarado}
+
+Para que a chave também não vaze em mensagens de erro, as chamadas às APIs não
+usam \texttt{raise\_for\_status()}, cuja mensagem inclui a URL completa com o
+parâmetro \texttt{appid}. Os erros HTTP são relançados apenas com o código e a
+mensagem da API, e os erros de rede são relançados sem a exceção original
+(\texttt{raise ... from None}).
+
+\chapter{Agendamento da coleta}
+
+O deployment \texttt{coleta-diaria} roda todo dia às 06:00
+(\autoref{fig:agendamento}). A próxima execução já aparece agendada para
+10/12/2026 às 06:00.
+
+\evidencia{sucesso-02-agendamento-coleta.png}{Deployment coleta-diaria com o agendamento diário}{agendamento}
+
+O detalhe do agendamento (\autoref{fig:timezone}) mostra a expressão
+\emph{cron} \texttt{0 6 * * *} com o fuso horário ancorado em
+America/Sao\_Paulo. O deployment da indenização não tem agendamento.
+
+\evidencia{sucesso-02b-agendamento-timezone.png}{Agendamento com timezone America/Sao\_Paulo}{timezone}
+
+\chapter{Execução da coleta}
+
+Cada município é consultado uma única vez, ainda que tenha várias apólices: as
+40 apólices geram 20 consultas por fonte. As capturas usam \texttt{.map()} do
+Prefect, com uma task por município e por fonte (40 tasks), e têm três novas
+tentativas automáticas.
+
+A linha do tempo da run \texttt{fluffy-crayfish} (\autoref{fig:paralela})
+mostra as 40 tasks de captura começando praticamente juntas, ou seja, em
+paralelo. A barra isolada à direita é a task \texttt{gravar-coleta}, que só
+começa depois que todas as capturas terminam.
+
+\evidencia{sucesso-03-coleta-paralela.png}{Run da coleta com as tasks de captura em paralelo}{paralela}
+
+Um município é marcado como \textbf{suspeito} quando as temperaturas atuais das
+duas fontes diferem em mais de 3\,°C. O log (\autoref{fig:suspeitos}) registra
+cinco municípios suspeitos, com divergências entre 3,3\,°C e 7,4\,°C, e o
+resumo: 15 municípios ok, 5 suspeitos e nenhum com falha.
+
+\evidencia{sucesso-04-coleta-log-suspeitos.png}{Log da coleta com os municípios suspeitos}{suspeitos}
+
+\chapter{Automation e indenização}
+
+A Automation \emph{Calango -- dispara indenização} reage ao evento
+\texttt{prefect.flow-run.Completed} do flow \texttt{coleta-climatica}. Os dois
+pipelines não se chamam: a única informação que passa entre eles é a data de
+referência, gravada na Variable \texttt{calango\_ultima\_coleta} somente quando
+a coleta termina com sucesso.
+
+A \autoref{fig:runs} mostra a coleta concluída e, poucos segundos depois, a
+run de indenização criada pela Automation.
+
+\evidencia{sucesso-05-runs-automation.png}{Coleta concluída seguida da indenização}{runs}
+
+O cabeçalho da run \texttt{festive-bird} (\autoref{fig:automation}) identifica
+a Automation que a disparou.
+
+\evidencia{sucesso-07-indenizacao-disparada-pela-automation.png}{Run de indenização disparada pela Automation}{automation}
+
+As regras aplicadas a cada apólice são:
+
+\begin{itemize}
+  \item \textbf{indenizar}: chuva acumulada nos 30 dias abaixo do limite
+    contratado; o valor é \(\text{valor segurado} \times \text{fator}\);
+  \item \textbf{alerta}: chuva acumulada entre o limite e 1,2 vez o limite, e
+    previsão de menos de 5\,mm para os próximos 7 dias;
+  \item \textbf{conferência manual}: apólices de municípios suspeitos ou com
+    falha, que não geram indenização nem alerta.
+\end{itemize}
+
+O log da indenização (\autoref{fig:indenizacao}) lista o resultado: 4 apólices
+indenizadas, totalizando R\$~73.950,00, 3 apólices em alerta e 10 em
+conferência manual, correspondentes aos 5 municípios suspeitos.
+
+\evidencia{sucesso-06-indenizacao-log.png}{Log da indenização com indenizações, alertas e conferência manual}{indenizacao}
+
+\chapter{Coleta com falha}
+
+Para verificar o comportamento diante de uma falha sistêmica, a coleta foi
+executada com uma API key ainda não aceita pelo OpenWeatherMap. Todos os
+municípios falharam, o que ultrapassa o limite de 20\% definido no enunciado,
+e a coleta terminou com falha.
+
+A \autoref{fig:falharuns} mostra a run \texttt{gregarious-bird} com status
+\emph{Failed} e nenhuma run de indenização.
+
+\evidencia{falha-01-runs.png}{Coleta com falha sem indenização disparada}{falharuns}
+
+O log (\autoref{fig:falhalog}) registra cada município com falha e o motivo
+(\emph{401 Invalid API key}), sem expor a chave.
+
+\evidencia{falha-02-run-log.png}{Log da coleta com os municípios com falha}{falhalog}
+
+Ao final, o flow registra o resumo e encerra com erro, informando que a
+indenização não será disparada (\autoref{fig:falhafinal}).
+
+\evidencia{falha-03-run-log-final.png}{Encerramento da coleta acima do limite de 20\% de falhas}{falhafinal}
+
+A Automation estava configurada e ativa (\autoref{fig:falhaauto}), mas reage
+apenas a coletas que terminam com sucesso.
+
+\evidencia{falha-04-automation-nao-disparou.png}{Automation ativa, não acionada pela coleta com falha}{falhaauto}
+
+\chapter{Resultado gravado para auditoria}
+
+O resultado de cada dia fica gravado no banco \texttt{calango\_agro} do
+Postgres, acessível a qualquer worker, e identificado pela data de referência.
+As Variables do Prefect não foram usadas para isso porque aceitam no máximo
+5.000 caracteres. A gravação usa três tabelas:
+
+\begin{itemize}
+  \item \texttt{coleta\_execucao}: uma linha por run da coleta, com status e
+    contagem de municípios ok, suspeitos e com falha;
+  \item \texttt{coleta\_municipio}: os dados usados de cada município, o status,
+    o motivo e a resposta original de cada API, em JSON;
+  \item \texttt{decisao\_apolice}: a decisão, o valor e o motivo de cada apólice.
+\end{itemize}
+
+A \autoref{fig:auditoria} mostra as três tabelas para o dia 09/12/2026,
+incluindo o registro da coleta com falha e o da coleta com sucesso.
+
+\evidencia{sucesso-08-auditoria-postgres.png}{Tabelas de auditoria no Postgres}{auditoria}
+
+Cada run também publica um \emph{artifact} com a tabela de decisões, visível na
+interface do Prefect (\autoref{fig:artifact}).
+
+\evidencia{sucesso-09-artifact-indenizacao.png}{Artifact da indenização com a decisão de cada apólice}{artifact}
+
+\chapter{Considerações finais}
+
+As evidências mostram que a solução atende aos requisitos da atividade. A
+coleta roda agendada no servidor, sem depender de uma máquina pessoal, e
+consulta os municípios em paralelo. Falhas pontuais são isoladas e registradas,
+e falhas sistêmicas interrompem a coleta antes de qualquer pagamento. A
+comparação entre duas fontes independentes envia os casos duvidosos para
+conferência manual. O resultado de cada dia fica gravado para auditoria, e a
+API key permanece fora do código e dos logs.
+
+% ============================ ELEMENTOS PÓS-TEXTUAIS ==========================
+\postextual
+
+\begin{thebibliography}{9}
+\bibitem{abnt14724} ASSOCIAÇÃO BRASILEIRA DE NORMAS TÉCNICAS. \textbf{NBR 14724}:
+  informação e documentação: trabalhos acadêmicos: apresentação. Rio de Janeiro: ABNT, 2011.
+\bibitem{openmeteo} OPEN-METEO. \textbf{Weather Forecast API}. Disponível em:
+  \url{https://open-meteo.com/en/docs}. Acesso em: 9 dez. 2026.
+\bibitem{owm} OPENWEATHERMAP. \textbf{Current weather data}. Disponível em:
+  \url{https://openweathermap.org/current}. Acesso em: 9 dez. 2026.
+\bibitem{prefect} PREFECT TECHNOLOGIES. \textbf{Prefect documentation}. Disponível em:
+  \url{https://docs.prefect.io}. Acesso em: 9 dez. 2026.
+\end{thebibliography}
+
+\end{document}
