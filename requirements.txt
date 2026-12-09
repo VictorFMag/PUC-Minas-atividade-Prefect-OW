@@ -1,4 +1,4 @@
-# O Prefect 3.7.6 já vem na imagem base. Aqui só as bibliotecas dos flows.
+# O Prefect 3.7.6 já está na imagem base; aqui constam apenas as bibliotecas dos flows.
 requests
 psycopg[binary]>=3.2,<4
 tzdata

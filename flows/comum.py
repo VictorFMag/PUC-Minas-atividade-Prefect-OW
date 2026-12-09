@@ -1,11 +1,10 @@
 """
-flows/comum.py — código compartilhado pelos dois pipelines da Calango Agro.
+Funções compartilhadas pelos pipelines de coleta e de indenização.
 
-- leitura da carteira de apólices (carteira.csv, dentro da imagem do worker);
-- data de referência no fuso America/Sao_Paulo;
-- acesso ao banco de auditoria (Postgres "calango_agro"), que todos os
-  workers enxergam: a coleta e a indenização podem rodar em containers
-  diferentes e mesmo assim ler/gravar o mesmo resultado do dia.
+Reúne a leitura da carteira de apólices, o cálculo da data de referência no
+fuso America/Sao_Paulo e o acesso ao banco de auditoria "calango_agro". Por ser
+acessível a todos os workers, esse banco permite que a coleta e a indenização
+sejam executadas em containers distintos.
 """
 
 import csv
@@ -18,21 +17,21 @@ import psycopg
 
 FUSO = ZoneInfo("America/Sao_Paulo")
 
-# Dentro da imagem: /opt/prefect/carteira.csv (um nível acima de flows/).
+# Na imagem dos workers, o arquivo fica em /opt/prefect/carteira.csv.
 CARTEIRA = Path(os.environ.get("CALANGO_CARTEIRA", Path(__file__).resolve().parent.parent / "carteira.csv"))
 
-# Variable do Prefect com a data da última coleta concluída com sucesso.
-# É o único dado que trafega da coleta para a indenização (poucos bytes).
+# Variable do Prefect com a data da última coleta concluída com sucesso,
+# único dado transmitido da coleta para a indenização.
 VARIABLE_ULTIMA_COLETA = "calango_ultima_coleta"
 
 
 def hoje_sp() -> str:
-    """Data de referência (YYYY-MM-DD) no fuso de São Paulo."""
+    """Retorna a data de referência (AAAA-MM-DD) no fuso de São Paulo."""
     return datetime.now(FUSO).date().isoformat()
 
 
 def ler_carteira() -> list[dict]:
-    """Lê o carteira.csv e converte os campos numéricos."""
+    """Lê a carteira de apólices e converte os campos numéricos."""
     with open(CARTEIRA, encoding="utf-8", newline="") as f:
         apolices = []
         for linha in csv.DictReader(f):
@@ -46,7 +45,7 @@ def ler_carteira() -> list[dict]:
 
 
 def municipios_unicos(apolices: list[dict]) -> list[dict]:
-    """Um item por município: cada município é consultado UMA vez só."""
+    """Retorna a lista de municípios sem repetição, para que cada um seja consultado uma única vez."""
     vistos: dict[str, dict] = {}
     for a in apolices:
         chave = f"{a['municipio']}/{a['uf']}"
@@ -60,7 +59,7 @@ def municipios_unicos(apolices: list[dict]) -> list[dict]:
     return list(vistos.values())
 
 
-# ── Banco de auditoria ──────────────────────────────────────────────────────
+# Banco de auditoria
 
 DDL = """
 CREATE TABLE IF NOT EXISTS coleta_execucao (
@@ -111,7 +110,7 @@ CREATE TABLE IF NOT EXISTS decisao_apolice (
 
 
 def conectar() -> psycopg.Connection:
-    """Conexão com o banco de auditoria. A URL vem do ambiente do worker."""
+    """Abre uma conexão com o banco de auditoria, cujo endereço é definido no ambiente do worker."""
     return psycopg.connect(os.environ["CALANGO_DB_URL"])
 
 

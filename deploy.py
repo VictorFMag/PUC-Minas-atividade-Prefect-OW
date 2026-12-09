@@ -1,12 +1,12 @@
 """
-deploy.py — registra os dois deployments e a Automation que liga um ao outro.
+Registra os deployments de coleta e de indenização e a Automation que os relaciona.
 
-Roda DENTRO da imagem do worker, para o caminho do código (/opt/prefect) ser o
-mesmo que os workers usam:
+Deve ser executado dentro da imagem dos workers, para que o caminho do código
+registrado (/opt/prefect) seja o mesmo utilizado na execução:
 
     docker compose -f docker-compose.worker.yml run --rm prefect-worker python deploy.py
 
-Idempotente: pode rodar de novo após mudar o código (atualiza tudo).
+Pode ser executado novamente após alterações no código, atualizando o registro.
 """
 
 from pathlib import Path
@@ -20,7 +20,7 @@ AUTOMATION = "Calango - dispara indenização"
 AQUI = str(Path(__file__).parent)
 
 if __name__ == "__main__":
-    # Coleta: todo dia às 06:00 no horário de Brasília (America/Sao_Paulo).
+    # Coleta diária às 06:00, no fuso America/Sao_Paulo.
     flow.from_source(source=AQUI, entrypoint="flows/coleta.py:coleta_climatica").deploy(
         name="coleta-diaria",
         work_pool_name=POOL,
@@ -28,14 +28,14 @@ if __name__ == "__main__":
         tags=["calango-agro", "coleta"],
     )
 
-    # Indenização: SEM agendamento próprio; só a Automation a dispara.
+    # Indenização sem agendamento próprio, disparada apenas pela Automation.
     id_indenizacao = flow.from_source(source=AQUI, entrypoint="flows/indenizacao.py:indenizacao").deploy(
         name="indenizacao-por-evento",
         work_pool_name=POOL,
         tags=["calango-agro", "indenizacao"],
     )
 
-    # Recria a Automation (se já existir) para o deploy ser repetível.
+    # A Automation existente é removida e recriada, para que o registro possa ser repetido.
     try:
         Automation.read(name=AUTOMATION).delete()
     except Exception:
@@ -54,7 +54,7 @@ if __name__ == "__main__":
             posture=Posture.Reactive,
             threshold=1,
         ),
-        # Sem parâmetros: a indenização lê a data da Variable calango_ultima_coleta.
+        # Nenhum parâmetro é enviado: a indenização obtém a data na Variable calango_ultima_coleta.
         actions=[RunDeployment(source="selected", deployment_id=id_indenizacao)],
     ).create()
 

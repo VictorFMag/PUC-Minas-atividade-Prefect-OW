@@ -1,10 +1,10 @@
-# Imagem dos workers: Prefect 3.7.6 + bibliotecas + CÓDIGO DOS FLOWS embutido.
-# Mudou um flow? build → up → deploy.py.
+# Imagem dos workers, com o Prefect 3.7.6, as bibliotecas e o código dos flows.
+# Alterações nos flows exigem reconstruir a imagem, recriar os workers e executar o deploy.py.
 FROM prefecthq/prefect:3.7.6-python3.12
 
 WORKDIR /opt/prefect
 
-# Dependências antes do código, para aproveitar o cache de camadas.
+# As dependências são instaladas antes da cópia do código, para aproveitar o cache de camadas.
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

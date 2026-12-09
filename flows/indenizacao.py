@@ -1,18 +1,21 @@
 """
-flows/indenizacao.py — pipeline de INDENIZAÇÃO da Calango Agro.
+Pipeline de indenização da Calango Agro.
 
-Não tem agendamento: é disparado pela Automation "Calango - dispara indenização"
-quando um flow run de "coleta-climatica" entra em Completed (e só nesse caso).
+Não possui agendamento próprio. É disparado pela Automation "Calango - dispara
+indenização" somente quando uma execução do flow "coleta-climatica" termina
+com sucesso.
 
-Não recebe dados da coleta pela Automation: lê da Variable "calango_ultima_coleta"
-apenas a DATA de referência e busca no Postgres de auditoria os dados coletados
-daquele dia. Grava a decisão de cada apólice na mesma base.
+A Automation não transmite os dados da coleta. O pipeline lê a data de
+referência na Variable "calango_ultima_coleta", consulta no banco de auditoria
+os dados daquele dia e grava a decisão de cada apólice.
 
-Regras por apólice:
-  - município suspeito, com falha ou sem dado      → conferencia (sem pagamento/alerta)
-  - acumulado < limite                             → indenizar: valor_segurado × fator
-  - limite ≤ acumulado ≤ 1,2 × limite e previsão 7d < 5 mm → alerta
-  - demais                                         → sem_acao
+Regras aplicadas a cada apólice:
+  - município suspeito, com falha ou sem dados: conferência manual, sem
+    indenização nem alerta;
+  - chuva acumulada inferior ao limite: indenização de valor_segurado × fator;
+  - chuva acumulada entre o limite e 1,2 vez o limite, com previsão de 7 dias
+    inferior a 5 mm: alerta;
+  - demais casos: nenhuma ação.
 """
 
 import sys
@@ -26,8 +29,8 @@ from prefect.variables import Variable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from comum import VARIABLE_ULTIMA_COLETA, conectar, garantir_tabelas, ler_carteira  # noqa: E402
 
-FAIXA_ALERTA = 1.2        # até 20% acima do limite
-PREVISAO_SECA_MM = 5.0    # previsão de 7 dias abaixo disso = seca à vista
+FAIXA_ALERTA = 1.2        # faixa de alerta: até 20% acima do limite
+PREVISAO_SECA_MM = 5.0    # previsão de 7 dias abaixo da qual há risco de estiagem
 
 
 @task(name="ler-coleta-do-dia")

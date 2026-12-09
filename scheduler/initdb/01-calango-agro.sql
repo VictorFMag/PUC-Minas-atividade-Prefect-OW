@@ -1,5 +1,4 @@
--- Roda só na primeira vez que o volume do Postgres é criado.
--- Banco separado do metadado do Prefect: guarda o resultado de cada dia
--- (coleta por município e decisão por apólice) para auditoria.
--- As tabelas são criadas pelos próprios flows (CREATE TABLE IF NOT EXISTS).
+-- Executado apenas na criação do volume do Postgres.
+-- Cria o banco de auditoria, separado dos metadados do Prefect, que armazena o
+-- resultado de cada dia. As tabelas são criadas pelos próprios flows.
 CREATE DATABASE calango_agro;

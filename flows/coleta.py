@@ -1,18 +1,20 @@
 """
-flows/coleta.py — pipeline de COLETA climática da Calango Agro.
+Pipeline de coleta climática da Calango Agro.
 
-Para cada município da carteira (consultado uma única vez):
-  - Open-Meteo: chuva acumulada nos 30 dias anteriores a hoje, chuva prevista
-    de hoje até +6 dias (7 dias) e temperatura atual;
-  - OpenWeatherMap: temperatura atual (chave no Secret Block "owm-api-key").
+Para cada município da carteira, consultado uma única vez, são obtidos:
+  - no Open-Meteo, a chuva acumulada nos 30 dias anteriores à data de
+    referência, a chuva prevista para os 7 dias seguintes e a temperatura atual;
+  - no OpenWeatherMap, a temperatura atual, com a chave armazenada no
+    Secret Block "owm-api-key".
 
-As capturas rodam em paralelo via .map() e têm retries. Um município que
-falha não derruba os outros; se mais de 20% falharem, a coleta termina Failed
-(e por isso a Automation NÃO dispara a indenização).
+As capturas são executadas em paralelo e contam com novas tentativas
+automáticas. A falha de um município não interrompe os demais; se mais de 20%
+dos municípios falharem, a coleta é encerrada com falha e a Automation não
+dispara a indenização.
 
-O resultado de cada município é gravado no Postgres de auditoria, identificado
-pela data de referência. No sucesso, a data vai para a Variable
-"calango_ultima_coleta", que a indenização lê.
+O resultado de cada município é gravado no banco de auditoria, identificado
+pela data de referência. Em caso de sucesso, a data é registrada na Variable
+"calango_ultima_coleta", lida pelo pipeline de indenização.
 """
 
 import json
@@ -37,24 +39,24 @@ from comum import (  # noqa: E402
     municipios_unicos,
 )
 
-LIMITE_DIVERGENCIA_C = 3.0      # °C entre as duas fontes
-LIMITE_FALHAS = 0.20            # > 20% de municípios com falha → coleta Failed
+LIMITE_DIVERGENCIA_C = 3.0      # diferença máxima de temperatura entre as fontes, em °C
+LIMITE_FALHAS = 0.20            # proporção máxima de municípios com falha
 SECRET_OWM = "owm-api-key"
 
-# Retries com espera crescente: falhas pontuais da API se resolvem sozinhas.
+# Novas tentativas com intervalos crescentes, para absorver falhas transitórias das APIs.
 RETRY = dict(retries=3, retry_delay_seconds=[5, 15, 30])
 
 
 def _get_json(url: str, params: dict, fonte: str) -> dict:
-    """GET que nunca expõe a URL (que pode conter a API key) em erros/logs."""
+    """Executa uma requisição GET sem expor a URL, que pode conter a API key, em mensagens de erro."""
     try:
         resp = requests.get(url, params=params, timeout=15)
     except requests.RequestException as e:
-        # A mensagem das exceções do requests inclui a URL com a query string.
-        # "from None" descarta a exceção original do traceback que vai pro log.
+        # As exceções do requests incluem a URL completa na mensagem. O uso de
+        # "from None" impede que a exceção original seja registrada no log.
         raise RuntimeError(f"{fonte}: erro de rede ({type(e).__name__})") from None
     if not resp.ok:
-        # Sem raise_for_status(): a mensagem dele traz a URL completa.
+        # O raise_for_status() não é utilizado porque sua mensagem inclui a URL completa.
         try:
             detalhe = resp.json().get("message") or resp.json().get("reason")
         except ValueError:
@@ -100,7 +102,7 @@ def capturar_open_meteo(m: dict, data_ref: str) -> dict:
 
 @task(name="captura-openweathermap", task_run_name="owm-{m[chave]}", **RETRY)
 def capturar_owm(m: dict) -> dict:
-    api_key = Secret.load(SECRET_OWM).get()   # carregado em runtime, nunca logado
+    api_key = Secret.load(SECRET_OWM).get()   # carregada apenas em tempo de execução
     dados = _get_json(
         "https://api.openweathermap.org/data/2.5/weather",
         {"lat": m["latitude"], "lon": m["longitude"], "units": "metric", "appid": api_key},
@@ -110,7 +112,7 @@ def capturar_owm(m: dict) -> dict:
 
 
 def _avaliar(m: dict, om_state, owm_state) -> dict:
-    """Junta as duas fontes e classifica o município: ok | suspeito | falha."""
+    """Consolida as duas fontes e classifica o município como ok, suspeito ou falha."""
     r = {"municipio": m["chave"], "status": "ok", "motivo": None,
          "chuva_30d_mm": None, "previsao_7d_mm": None,
          "temp_open_meteo": None, "temp_owm": None,
@@ -129,8 +131,8 @@ def _avaliar(m: dict, om_state, owm_state) -> dict:
     r.update(temp_open_meteo=om["temp"], temp_owm=owm["temp"],
              bruto_open_meteo=om["bruto"], bruto_owm=owm["bruto"])
 
-    # Validação dos dados de chuva: série incompleta ou valor impossível não
-    # vira indenização; vai para conferência manual.
+    # Séries de chuva incompletas ou com valores inválidos tornam o município
+    # suspeito, e suas apólices seguem para conferência manual.
     passado, previsao = om["chuva_30d_mm"], om["previsao_7d_mm"]
     if len(passado) != 30 or len(previsao) != 7:
         r.update(status="suspeito", motivo=f"série incompleta ({len(passado)}d passado, {len(previsao)}d previsão)")
@@ -197,12 +199,13 @@ def coleta_climatica(data_referencia: str | None = None):
     municipios = municipios_unicos(ler_carteira())
     logger.info(f"Data de referência {data_ref}: {len(municipios)} municípios a consultar")
 
-    # Fan-out: uma task run por município e por fonte, concorrentes.
+    # Uma execução por município e por fonte, de forma concorrente.
     fut_om = capturar_open_meteo.map(municipios, data_ref=data_ref)
     fut_owm = capturar_owm.map(municipios)
 
-    # Fan-in: espera cada future e lê o ESTADO (não .result()), para que a
-    # falha de um município não interrompa a avaliação dos demais.
+    # Aguarda todas as execuções e avalia o estado de cada uma, em vez de obter
+    # diretamente o resultado, para que a falha de um município não interrompa
+    # a avaliação dos demais.
     fut_om.wait()
     fut_owm.wait()
     resultados = [
@@ -222,7 +225,7 @@ def coleta_climatica(data_referencia: str | None = None):
     logger.info(f"Resumo: {len(resultados) - len(falhas) - len(suspeitos)} ok, "
                 f"{len(suspeitos)} suspeitos, {len(falhas)} com falha ({taxa_falha:.0%})")
 
-    # Grava sempre, inclusive quando a coleta vai falhar: é a prova do dia.
+    # A gravação ocorre também quando a coleta falha, para manter o registro do dia.
     gravar_coleta(data_ref, flow_run_id, resultados, status)
 
     linhas = "\n".join(
@@ -244,7 +247,7 @@ def coleta_climatica(data_referencia: str | None = None):
             "problema sistêmico (API fora do ar ou chave inválida?). Indenização não será disparada."
         )
 
-    # Só no sucesso: a data vai para a Variable que a indenização lê.
+    # A data de referência é registrada somente quando a coleta é bem-sucedida.
     Variable.set(VARIABLE_ULTIMA_COLETA, data_ref, overwrite=True)
     return {"data_referencia": data_ref, "ok": len(resultados) - len(falhas) - len(suspeitos),
             "suspeitos": len(suspeitos), "falhas": len(falhas)}
